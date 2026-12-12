@@ -5,13 +5,13 @@ plugins {
 }
 
 android {
-    compileSdk 35
+    compileSdk 37
     namespace "io.github.muntashirakon.adb.testapp"
 
     defaultConfig {
         applicationId "io.github.muntashirakon.adb.testapp"
         minSdk 21
-        targetSdk 35
+        targetSdk 37
         versionCode 8
         versionName "3.1.0"
     }
@@ -38,7 +38,7 @@ dependencies {
     // Bypass hidden API if you want to use Android default conscrypt. It also requires additional steps.
     // See https://github.com/LSPosed/AndroidHiddenApiBypass to find out more about this.
     // Comment out the line below if you do not need this.
-    implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.1'
+    implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.2'
 
     // Uncomment the line below if you want to use the custom conscrypt.
     // implementation 'org.conscrypt:conscrypt-android:2.5.3'

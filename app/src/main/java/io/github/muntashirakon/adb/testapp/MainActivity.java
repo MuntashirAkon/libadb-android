@@ -84,8 +84,16 @@ public class MainActivity extends AppCompatActivity {
             }
         });
         viewModel.watchCommandOutput().observe(this, output -> {
+            boolean followOutput = isCommandOutputAtBottom();
             commandOutput.setText(output == null ? "" : output);
-            commandOutput.post(() -> scrollView.scrollTo(0, commandOutput.getHeight()));
+            if (followOutput) {
+                scrollView.post(() -> {
+                    View content = scrollView.getChildAt(0);
+                    if (content != null) {
+                        scrollView.scrollTo(0, content.getBottom());
+                    }
+                });
+            }
         });
 
         // Try auto-connecting
@@ -150,6 +158,15 @@ public class MainActivity extends AppCompatActivity {
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             imm.showSoftInput(commandInput, InputMethodManager.SHOW_IMPLICIT);
         }
+    }
+
+    private boolean isCommandOutputAtBottom() {
+        View content = scrollView.getChildAt(0);
+        if (content == null) {
+            return true;
+        }
+        int distanceFromBottom = content.getBottom() - (scrollView.getScrollY() + scrollView.getHeight());
+        return distanceFromBottom <= getResources().getDisplayMetrics().density * 24;
     }
 
     private void checkMenus() {
