@@ -178,14 +178,11 @@ public class LocalServices {
         StringBuilder destination = new StringBuilder(serviceName);
         switch (service) {
             case SHELL:
-                for (String arg : args) {
-                    if (arg.contains("\"")) {
-                        throw new IllegalArgumentException("Arguments for inline shell cannot contain double" +
-                                " quotations.");
+                for (int i = 0; i < args.length; i++) {
+                    if (i > 0) {
+                        destination.append(' ');
                     }
-                    if (arg.contains(" ")) {
-                        destination.append("\"").append(Objects.requireNonNull(arg)).append("\"");
-                    } else destination.append(Objects.requireNonNull(arg));
+                    destination.append(encodeShellArgument(Objects.requireNonNull(args[i])));
                 }
                 break;
             case FILE:
@@ -267,5 +264,23 @@ public class LocalServices {
                 break;
         }
         return destination.toString();
+    }
+
+    @NonNull
+    private static String encodeShellArgument(@NonNull String arg) {
+        if (arg.contains("\"")) {
+            throw new IllegalArgumentException("Arguments for inline shell cannot contain double quotations.");
+        }
+        if (arg.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("Shell arguments cannot contain NULL.");
+        }
+        if (TextUtils.isEmpty(arg)) {
+            return "\"\"";
+        }
+        // ADB shell: uses double quotes to group an argument containing spaces.
+        if (arg.indexOf(' ') >= 0) {
+            return "\"" + arg + "\"";
+        }
+        return arg;
     }
 }
