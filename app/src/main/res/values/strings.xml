@@ -17,4 +17,12 @@
     <string name="run">Run</string>
     <string name="command_output">Command output</string>
     <string name="no_output">(no output)</string>
+    <string name="adb_push">Push file</string>
+    <string name="adb_pull">Pull file</string>
+    <string name="remote_path">Remote path</string>
+    <string name="remote_path_required">Enter a remote file path.</string>
+    <string name="push_file_to">Push file to device</string>
+    <string name="pull_file_from">Pull file from device</string>
+    <string name="file_transfer_succeeded">File transfer succeeded.</string>
+    <string name="file_transfer_failed">File transfer failed: %1$s</string>
 </resources>
