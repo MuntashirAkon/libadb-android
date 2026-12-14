@@ -9,19 +9,17 @@ import android.text.TextUtils;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
-import android.widget.ScrollView;
+import android.content.Intent;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.AppCompatEditText;
-import androidx.appcompat.widget.AppCompatTextView;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 
 import java.util.Objects;
 
@@ -31,10 +29,6 @@ public class MainActivity extends AppCompatActivity {
     private MenuItem connectAdbMenu;
     private MenuItem disconnectAdbMenu;
     private MenuItem pairAdbMenu;
-    private ScrollView scrollView;
-
-    private AppCompatEditText commandInput;
-    private AppCompatTextView commandOutput;
     private MainViewModel viewModel;
     private boolean connected = false;
 
@@ -43,30 +37,22 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         setSupportActionBar(findViewById(R.id.toolbar));
-        viewModel = new ViewModelProvider(this).get(MainViewModel.class);
-        scrollView = findViewById(R.id.scrollView);
-        commandInput = findViewById(R.id.command_input);
-        commandOutput = findViewById(R.id.command_output);
+        viewModel = new ViewModelProvider((App) getApplication(),
+                ViewModelProvider.AndroidViewModelFactory.getInstance(getApplication()))
+                .get(MainViewModel.class);
+        findViewById(R.id.inline_shell_button).setOnClickListener(v -> inlineShell());
+        findViewById(R.id.shell_button).setOnClickListener(v ->
+                startActivity(new Intent(this, ShellActivity.class)));
         init();
     }
 
     private void init() {
-        commandInput.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_DONE && connected) {
-                String command = Objects.requireNonNull(commandInput.getText()).toString();
-                viewModel.execute(command);
-                return true;
-            }
-            return false;
-        });
-
         // Observers
         viewModel.watchConnectAdb().observe(this, isConnected -> {
             connected = isConnected;
             checkMenus();
             if (isConnected) {
                 Toast.makeText(this, getString(R.string.connected_to_adb), Toast.LENGTH_SHORT).show();
-                openIme();
             } else {
                 Toast.makeText(this, getString(R.string.disconnected_from_adb), Toast.LENGTH_SHORT).show();
             }
@@ -83,36 +69,18 @@ public class MainActivity extends AppCompatActivity {
                 pairAdb();
             }
         });
-        viewModel.watchCommandOutput().observe(this, output -> {
-            boolean followOutput = isCommandOutputAtBottom();
-            commandOutput.setText(output == null ? "" : output);
-            if (followOutput) {
-                scrollView.post(() -> {
-                    View content = scrollView.getChildAt(0);
-                    if (content != null) {
-                        scrollView.scrollTo(0, content.getBottom());
-                    }
-                });
+        viewModel.watchInlineShellOutput().observe(this, output -> {
+            if (output != null) {
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.command_output)
+                        .setMessage(output.isEmpty() ? getString(R.string.no_output) : output)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show();
             }
         });
 
         // Try auto-connecting
         viewModel.autoConnect();
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        openIme();
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        if (connected && commandInput != null) {
-            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            imm.hideSoftInputFromWindow(commandInput.getWindowToken(), 0);
-        }
     }
 
     @Override
@@ -150,23 +118,6 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         return super.onOptionsItemSelected(item);
-    }
-
-    private void openIme() {
-        if (connected && commandInput != null && !commandInput.isFocused()) {
-            commandInput.requestFocus();
-            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            imm.showSoftInput(commandInput, InputMethodManager.SHOW_IMPLICIT);
-        }
-    }
-
-    private boolean isCommandOutputAtBottom() {
-        View content = scrollView.getChildAt(0);
-        if (content == null) {
-            return true;
-        }
-        int distanceFromBottom = content.getBottom() - (scrollView.getScrollY() + scrollView.getHeight());
-        return distanceFromBottom <= getResources().getDisplayMetrics().density * 24;
     }
 
     private void checkMenus() {
@@ -228,6 +179,27 @@ public class MainActivity extends AppCompatActivity {
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .setOnDismissListener(dialog -> viewModel.watchPairingPort().removeObservers(this))
+                .show();
+    }
+
+    private void inlineShell() {
+        TextInputLayout layout = new TextInputLayout(this);
+        layout.setEndIconMode(TextInputLayout.END_ICON_CLEAR_TEXT);
+        layout.setHint(R.string.enter_command);
+        TextInputEditText commandInput = new TextInputEditText(this);
+        commandInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        layout.addView(commandInput);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.inline_shell)
+                .setView(layout)
+                .setPositiveButton(R.string.run, (dialog, which) -> {
+                    CharSequence command = commandInput.getText();
+                    if (command != null && command.length() > 0) {
+                        viewModel.executeInline(command.toString());
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
 }

@@ -12,4 +12,9 @@
     <string name="disconnect_adb">Disconnect</string>
     <string name="pairing_code">Pairing Code</string>
     <string name="port_number">Port Number</string>
+    <string name="inline_shell">Inline shell</string>
+    <string name="shell">Shell</string>
+    <string name="run">Run</string>
+    <string name="command_output">Command output</string>
+    <string name="no_output">(no output)</string>
 </resources>

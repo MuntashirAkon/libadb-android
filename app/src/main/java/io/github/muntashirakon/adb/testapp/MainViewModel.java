@@ -14,6 +14,7 @@ import androidx.lifecycle.MutableLiveData;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -36,6 +37,7 @@ public class MainViewModel extends AndroidViewModel {
     private final MutableLiveData<Boolean> pairAdb = new MutableLiveData<>();
     private final MutableLiveData<Boolean> askPairAdb = new MutableLiveData<>();
     private final MutableLiveData<CharSequence> commandOutput = new MutableLiveData<>();
+    private final MutableLiveData<String> inlineShellOutput = new MutableLiveData<>();
     private final MutableLiveData<Integer> pairingPort = new MutableLiveData<>();
 
     @Nullable
@@ -59,6 +61,10 @@ public class MainViewModel extends AndroidViewModel {
 
     public LiveData<CharSequence> watchCommandOutput() {
         return commandOutput;
+    }
+
+    public LiveData<String> watchInlineShellOutput() {
+        return inlineShellOutput;
     }
 
     public LiveData<Integer> watchPairingPort() {
@@ -224,6 +230,29 @@ public class MainViewModel extends AndroidViewModel {
                 }
             } catch (Exception e) {
                 e.printStackTrace();
+                commandOutput.postValue(e.toString());
+            }
+        });
+    }
+
+    public void executeInline(String command) {
+        inlineShellOutput.setValue(null);
+        executor.submit(() -> {
+            try {
+                AbsAdbConnectionManager manager = AdbConnectionManager.getInstance(getApplication());
+                StringBuilder output = new StringBuilder();
+                try (AdbStream stream = manager.openStream("shell:" + command);
+                     InputStream inputStream = stream.openInputStream()) {
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = inputStream.read(buffer)) != -1) {
+                        output.append(new String(buffer, 0, count, StandardCharsets.UTF_8));
+                    }
+                }
+                inlineShellOutput.postValue(output.toString());
+            } catch (Exception e) {
+                e.printStackTrace();
+                inlineShellOutput.postValue(e.toString());
             }
         });
     }

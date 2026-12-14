@@ -6,11 +6,23 @@ import android.app.Application;
 import android.content.Context;
 import android.os.Build;
 
+import androidx.annotation.NonNull;
+import androidx.lifecycle.ViewModelStore;
+import androidx.lifecycle.ViewModelStoreOwner;
+
 import org.lsposed.hiddenapibypass.HiddenApiBypass;
 
 import io.github.muntashirakon.adb.PRNGFixes;
 
-public class App extends Application {
+public class App extends Application implements ViewModelStoreOwner {
+    private final ViewModelStore viewModelStore = new ViewModelStore();
+
+    @NonNull
+    @Override
+    public ViewModelStore getViewModelStore() {
+        return viewModelStore;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
