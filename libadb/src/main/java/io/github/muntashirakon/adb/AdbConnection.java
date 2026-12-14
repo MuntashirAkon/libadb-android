@@ -529,9 +529,23 @@ public class AdbConnection implements Closeable {
             throws InterruptedException, IOException, AdbPairingRequiredException {
         synchronized (this) {
             // Block if a connection is pending, but not yet complete
-            long timeoutEndMillis = System.currentTimeMillis() + Objects.requireNonNull(unit).toMillis(timeout);
-            while (!mConnectionEstablished && mConnectAttempted && timeoutEndMillis - System.currentTimeMillis() > 0) {
-                wait(timeoutEndMillis - System.currentTimeMillis());
+            TimeUnit timeUnit = Objects.requireNonNull(unit);
+            if (timeout == Long.MAX_VALUE) {
+                while (!mConnectionEstablished && mConnectAttempted) {
+                    wait();
+                }
+            } else {
+                long timeoutMillis = timeUnit.toMillis(timeout);
+                long now = System.currentTimeMillis();
+                long timeoutEndMillis = timeoutMillis > Long.MAX_VALUE - now
+                        ? Long.MAX_VALUE : now + timeoutMillis;
+                while (!mConnectionEstablished && mConnectAttempted) {
+                    long remainingMillis = timeoutEndMillis - System.currentTimeMillis();
+                    if (remainingMillis <= 0) {
+                        break;
+                    }
+                    wait(remainingMillis);
+                }
             }
 
             if (!mConnectionEstablished) {
@@ -693,6 +707,7 @@ public class AdbConnection implements Closeable {
          */
         public Builder setPrivateKey(PrivateKey privateKey) {
             this.mPrivateKey = privateKey;
+            this.mKeyPair = null;
             return this;
         }
 
@@ -701,11 +716,14 @@ public class AdbConnection implements Closeable {
          */
         public Builder setCertificate(Certificate certificate) {
             this.mCertificate = certificate;
+            this.mKeyPair = null;
             return this;
         }
 
         Builder setKeyPair(KeyPair keyPair) {
             this.mKeyPair = keyPair;
+            this.mPrivateKey = null;
+            this.mCertificate = null;
             return this;
         }
 
@@ -715,13 +733,14 @@ public class AdbConnection implements Closeable {
          * @throws IOException If there was an error while establishing a socket connection
          */
         public AdbConnection build() throws IOException {
-            if (mKeyPair == null) {
+            KeyPair keyPair = mKeyPair;
+            if (keyPair == null) {
                 if (mPrivateKey == null || mCertificate == null) {
                     throw new UnsupportedOperationException("Private key and certificate must be set.");
                 }
-                mKeyPair = new KeyPair(mPrivateKey, mCertificate);
+                keyPair = new KeyPair(mPrivateKey, mCertificate);
             }
-            AdbConnection adbConnection = create(mHost, mPort, mKeyPair, mApi);
+            AdbConnection adbConnection = create(mHost, mPort, keyPair, mApi);
             if (mDeviceName != null) {
                 adbConnection.setDeviceName(mDeviceName);
             }
@@ -738,11 +757,7 @@ public class AdbConnection implements Closeable {
          * @throws AdbPairingRequiredException If ADB lacks pairing
          */
         public AdbConnection connect() throws IOException, InterruptedException, AdbPairingRequiredException {
-            AdbConnection adbConnection = build();
-            if (adbConnection.connect()) {
-                throw new IOException("Unable to establish a new connection.");
-            }
-            return adbConnection;
+            return connect(Long.MAX_VALUE, TimeUnit.MILLISECONDS, false);
         }
 
         /**
@@ -763,10 +778,19 @@ public class AdbConnection implements Closeable {
         public AdbConnection connect(long timeout, @NonNull TimeUnit unit, boolean throwOnUnauthorised)
                 throws IOException, InterruptedException, AdbPairingRequiredException {
             AdbConnection adbConnection = build();
-            if (adbConnection.connect(timeout, unit, throwOnUnauthorised)) {
-                throw new IOException("Unable to establish a new connection.");
+            try {
+                if (!adbConnection.connect(timeout, unit, throwOnUnauthorised)) {
+                    throw new IOException("Unable to establish a new connection.");
+                }
+                return adbConnection;
+            } catch (IOException | InterruptedException | AdbPairingRequiredException e) {
+                try {
+                    adbConnection.close();
+                } catch (IOException closeException) {
+                    e.addSuppressed(closeException);
+                }
+                throw e;
             }
-            return adbConnection;
         }
     }
 }
