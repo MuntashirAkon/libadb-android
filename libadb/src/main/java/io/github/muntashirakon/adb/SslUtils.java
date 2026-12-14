@@ -22,19 +22,15 @@ import javax.net.ssl.X509ExtendedKeyManager;
 import javax.net.ssl.X509TrustManager;
 
 final class SslUtils {
-    private static boolean customConscrypt = false;
-    private static SSLContext sslContext;
-
-    public static boolean isCustomConscrypt() {
-        return customConscrypt;
+    public static boolean isCustomConscrypt(@NonNull SSLContext sslContext) {
+        return "org.conscrypt.OpenSSLProvider".equals(sslContext.getProvider().getClass().getName());
     }
 
     @SuppressLint("TrulyRandom") // The users are already instructed to fix this issue
     @NonNull
     public static SSLContext getSslContext(KeyPair keyPair) throws NoSuchAlgorithmException, KeyManagementException {
-        if (sslContext != null) {
-            return sslContext;
-        }
+        SSLContext sslContext;
+        boolean customConscrypt;
         try {
             Class<?> providerClass = Class.forName("org.conscrypt.OpenSSLProvider");
             Provider openSslProvder = (Provider) providerClass.getDeclaredConstructor().newInstance();

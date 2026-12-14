@@ -15,6 +15,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -57,23 +58,34 @@ public final class PairingConnectionCtx implements Closeable {
     private final int mPort;
     private final byte[] mPswd;
     private final PeerInfo mPeerInfo;
-    private final SSLContext mSslContext;
+    @Nullable
+    private SSLContext mSslContext;
     private final Role mRole = Role.Client;
 
+    @Nullable
+    private Socket mSocket;
+    @Nullable
+    private ServerSocket mServerSocket;
+    @Nullable
+    private SSLSocket mTlsSocket;
+    @Nullable
     private DataInputStream mInputStream;
+    @Nullable
     private DataOutputStream mOutputStream;
+    @Nullable
     private PairingAuthCtx mPairingAuthCtx;
     private State mState = State.Ready;
 
     public PairingConnectionCtx(@NonNull String host, int port, @NonNull byte[] pswd, @NonNull KeyPair keyPair,
                                 @NonNull String deviceName)
             throws NoSuchAlgorithmException, KeyManagementException, InvalidKeyException {
-        this.mHost = Objects.requireNonNull(host);
-        this.mPort = port;
-        this.mPswd = Objects.requireNonNull(pswd);
-        this.mPeerInfo = new PeerInfo(PeerInfo.ADB_RSA_PUB_KEY, AndroidPubkey.encodeWithName((RSAPublicKey)
-                keyPair.getPublicKey(), Objects.requireNonNull(deviceName)));
-        this.mSslContext = SslUtils.getSslContext(keyPair);
+        mHost = Objects.requireNonNull(host);
+        mPort = port;
+        mPswd = Objects.requireNonNull(pswd);
+        KeyPair connectionKeyPair = Objects.requireNonNull(keyPair);
+        mPeerInfo = new PeerInfo(PeerInfo.ADB_RSA_PUB_KEY, AndroidPubkey.encodeWithName((RSAPublicKey)
+                connectionKeyPair.getPublicKey(), Objects.requireNonNull(deviceName)));
+        mSslContext = SslUtils.getSslContext(connectionKeyPair);
     }
 
     public PairingConnectionCtx(@NonNull String host, int port, @NonNull byte[] pswd, @NonNull PrivateKey privateKey,
@@ -121,18 +133,33 @@ public final class PairingConnectionCtx implements Closeable {
     }
 
     private void setupTlsConnection() throws IOException {
+        SSLContext sslContext = mSslContext;
+        if (sslContext == null) {
+            throw new IOException("Pairing context is closed.");
+        }
         Socket socket;
         if (mRole == Role.Server) {
-            SSLServerSocket sslServerSocket = (SSLServerSocket) mSslContext.getServerSocketFactory().createServerSocket(mPort);
-            socket = sslServerSocket.accept();
+            SSLServerSocket serverSocket = (SSLServerSocket) sslContext.getServerSocketFactory()
+                    .createServerSocket(mPort);
+            mServerSocket = serverSocket;
+            try {
+                socket = serverSocket.accept();
+            } finally {
+                closeQuietly(serverSocket);
+                if (mServerSocket == serverSocket) {
+                    mServerSocket = null;
+                }
+            }
             // TODO: Write automated test scripts after removing Conscrypt dependency.
         } else { // role == Role.Client
             socket = new Socket(mHost, mPort);
         }
+        mSocket = socket;
         socket.setTcpNoDelay(true);
 
         // We use custom SSLContext to allow any SSL certificates
-        SSLSocket sslSocket = (SSLSocket) mSslContext.getSocketFactory().createSocket(socket, mHost, mPort, true);
+        SSLSocket sslSocket = (SSLSocket) sslContext.getSocketFactory().createSocket(socket, mHost, mPort, true);
+        mTlsSocket = sslSocket;
         sslSocket.startHandshake();
         Log.d(TAG, "Handshake succeeded.");
 
@@ -150,7 +177,7 @@ public final class PairingConnectionCtx implements Closeable {
         if (pairingAuthCtx == null) {
             throw new IOException("Unable to create PairingAuthCtx.");
         }
-        this.mPairingAuthCtx = pairingAuthCtx;
+        mPairingAuthCtx = pairingAuthCtx;
     }
 
     @SuppressLint("PrivateApi") // Conscrypt is a stable private API
@@ -159,7 +186,11 @@ public final class PairingConnectionCtx implements Closeable {
         //          throws SSLException
         try {
             Class<?> conscryptClass;
-            if (SslUtils.isCustomConscrypt()) {
+            SSLContext sslContext = mSslContext;
+            if (sslContext == null) {
+                throw new SSLException("Pairing context is closed.");
+            }
+            if (SslUtils.isCustomConscrypt(sslContext)) {
                 conscryptClass = Class.forName("org.conscrypt.Conscrypt");
             } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 // Although support for conscrypt has been added in Android 5.0 (Lollipop),
@@ -273,19 +304,36 @@ public final class PairingConnectionCtx implements Closeable {
         return true;
     }
 
+    /**
+     * Closes pairing resources and releases its references to the supplied key. The caller or manager remains the
+     * owner of that key.
+     */
     @Override
     public void close() {
         Arrays.fill(mPswd, (byte) 0);
-        try {
-            mInputStream.close();
-        } catch (IOException ignore) {
-        }
-        try {
-            mOutputStream.close();
-        } catch (IOException ignore) {
-        }
-        if (mState != State.Ready) {
+        closeQuietly(mInputStream);
+        closeQuietly(mOutputStream);
+        closeQuietly(mTlsSocket);
+        closeQuietly(mSocket);
+        closeQuietly(mServerSocket);
+        mInputStream = null;
+        mOutputStream = null;
+        mTlsSocket = null;
+        mSocket = null;
+        mServerSocket = null;
+        mSslContext = null;
+        if (mPairingAuthCtx != null) {
             mPairingAuthCtx.destroy();
+            mPairingAuthCtx = null;
+        }
+        mState = State.Stopped;
+    }
+
+    private static void closeQuietly(@Nullable Closeable closeable) {
+        if (closeable == null) return;
+        try {
+            closeable.close();
+        } catch (IOException ignore) {
         }
     }
 

@@ -38,7 +38,7 @@ public abstract class AbsAdbConnectionManager implements Closeable {
     private boolean mThrowOnUnauthorised = false;
 
     /**
-     * Return generated/stored private key.
+     * Return the private key owned by this manager.
      */
     @NonNull
     protected abstract PrivateKey getPrivateKey();
@@ -388,9 +388,10 @@ public abstract class AbsAdbConnectionManager implements Closeable {
      */
     public void disconnect() throws IOException {
         synchronized (mLock) {
-            if (mAdbConnection != null) {
-                mAdbConnection.close();
-                mAdbConnection = null;
+            AdbConnection connection = mAdbConnection;
+            mAdbConnection = null;
+            if (connection != null) {
+                connection.close();
             }
         }
     }
@@ -490,14 +491,26 @@ public abstract class AbsAdbConnectionManager implements Closeable {
      */
     @Override
     public void close() throws IOException {
-        try {
-            getPrivateKey().destroy();
-        } catch (DestroyFailedException | NoSuchMethodError e) {
-            e.printStackTrace();
-        }
-        if (mAdbConnection != null) {
-            mAdbConnection.close();
+        IOException closeException = null;
+        synchronized (mLock) {
+            AdbConnection connection = mAdbConnection;
             mAdbConnection = null;
+            if (connection != null) {
+                try {
+                    connection.close();
+                } catch (IOException e) {
+                    closeException = e;
+                }
+            }
+            try {
+                // Destroy the key here, others only borrows the key and should never destroy it.
+                getAdbKeyPair().destroy();
+            } catch (DestroyFailedException e) {
+                e.printStackTrace();
+            }
+        }
+        if (closeException != null) {
+            throw closeException;
         }
     }
 

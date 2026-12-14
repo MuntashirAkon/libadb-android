@@ -26,7 +26,6 @@ import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
-import javax.security.auth.DestroyFailedException;
 
 /**
  * This class represents an ADB connection.
@@ -121,8 +120,8 @@ public class AdbConnection implements Closeable {
 
     private volatile int mProtocolVersion;
 
-    @NonNull
-    private final KeyPair mKeyPair;
+    @Nullable
+    private volatile KeyPair mKeyPair;
 
     @NonNull
     private volatile String mDeviceName = "Unknown Device";
@@ -281,7 +280,7 @@ public class AdbConnection implements Closeable {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.GINGERBREAD) {
                                 sendPacket(AdbProtocol.generateStls());
 
-                                SSLContext sslContext = SslUtils.getSslContext(mKeyPair);
+                                SSLContext sslContext = SslUtils.getSslContext(getKeyPair());
                                 SSLSocket tlsSocket = (SSLSocket) sslContext.getSocketFactory()
                                         .createSocket(mSocket, mHost, mPort, true);
                                 tlsSocket.startHandshake();
@@ -311,12 +310,13 @@ public class AdbConnection implements Closeable {
                                 }
 
                                 // We've already tried our signature, so send our public key
+                                KeyPair keyPair = getKeyPair();
                                 packet = AdbProtocol.generateAuth(AdbProtocol.ADB_AUTH_RSAPUBLICKEY, AndroidPubkey
-                                        .encodeWithName((RSAPublicKey) mKeyPair.getPublicKey(), mDeviceName));
+                                        .encodeWithName((RSAPublicKey) keyPair.getPublicKey(), mDeviceName));
                             } else {
                                 // Sign the token
                                 packet = AdbProtocol.generateAuth(AdbProtocol.ADB_AUTH_SIGNATURE, AndroidPubkey
-                                        .adbAuthSign(mKeyPair.getPrivateKey(), msg.payload));
+                                        .adbAuthSign(getKeyPair().getPrivateKey(), msg.payload));
                                 mSentSignature = true;
                             }
 
@@ -573,27 +573,50 @@ public class AdbConnection implements Closeable {
     }
 
     /**
-     * This routine closes the Adb connection and underlying socket
+     * Closes the ADB connection and underlying socket. The caller retains ownership of the supplied key pair.
      *
      * @throws IOException if the socket fails to close
      */
     @Override
     public void close() throws IOException {
-        // Closing the socket will kick the connection thread
-        mSocket.close();
+        IOException closeException = null;
+        try {
+            // Closing the socket will kick the connection thread.
+            mSocket.close();
+        } catch (IOException e) {
+            closeException = e;
+        }
 
-        // Wait for the connection thread to die
+        // Wait for the connection thread to stop before releasing its TLS streams.
         mConnectionThread.interrupt();
-        try {
-            mConnectionThread.join();
-        } catch (InterruptedException ignored) {
+        boolean interrupted = false;
+        while (mConnectionThread.isAlive()) {
+            try {
+                mConnectionThread.join();
+            } catch (InterruptedException ignored) {
+                interrupted = true;
+            }
         }
+        synchronized (mLock) {
+            mTlsInputStream = null;
+            mTlsOutputStream = null;
+        }
+        mKeyPair = null;
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (closeException != null) {
+            throw closeException;
+        }
+    }
 
-        // Destroy keypair
-        try {
-            mKeyPair.destroy();
-        } catch (DestroyFailedException ignore) {
+    @NonNull
+    private KeyPair getKeyPair() throws IOException {
+        KeyPair keyPair = mKeyPair;
+        if (keyPair == null) {
+            throw new IOException("ADB connection is closed.");
         }
+        return keyPair;
     }
 
     void sendPacket(byte[] packet) throws IOException {
