@@ -50,10 +50,8 @@ public class AdbStream implements Closeable {
      */
     private volatile boolean mIsClosed;
 
-    /**
-     * Whether the remote peer has closed but we still have unread data in the queue
-     */
-    private volatile boolean mPendingClose;
+    /** Whether the remote peer closed this stream. A peer close is normal EOF for readers. */
+    private volatile boolean mClosedByPeer;
 
     /**
      * Creates a new AdbStream object on the specified AdbConnection
@@ -124,12 +122,8 @@ public class AdbStream implements Closeable {
      */
     void notifyClose(boolean closedByPeer) {
         // We don't call close() because it sends another CLSE
-        if (closedByPeer && !mReadQueue.isEmpty()) {
-            // The remote peer closed the stream, but we haven't finished reading the remaining data
-            mPendingClose = true;
-        } else {
-            mIsClosed = true;
-        }
+        mClosedByPeer = closedByPeer;
+        mIsClosed = true;
 
         // Notify readers and writers
         synchronized (this) {
@@ -147,13 +141,16 @@ public class AdbStream implements Closeable {
      * @throws IOException If the stream fails while waiting
      */
     public int read(byte[] bytes, int offset, int length) throws IOException {
+        if (length == 0) {
+            return 0;
+        }
         if (mReadBuffer.hasRemaining()) {
             return readBuffer(bytes, offset, length);
         }
         // Buffer has no data, grab from the queue
         synchronized (mReadQueue) {
             byte[] data;
-            // Wait for the connection to close or data to be received
+            // Wait for data unless either side has closed the stream.
             while ((data = mReadQueue.poll()) == null && !mIsClosed) {
                 try {
                     mReadQueue.wait();
@@ -173,12 +170,10 @@ public class AdbStream implements Closeable {
             }
 
             if (mIsClosed) {
+                if (mClosedByPeer) {
+                    return -1;
+                }
                 throw new IOException("Stream closed.");
-            }
-
-            if (mPendingClose && mReadQueue.isEmpty()) {
-                // The peer closed the stream, and we've finished reading the stream data, so this stream is finished
-                mIsClosed = true;
             }
         }
 
@@ -287,7 +282,7 @@ public class AdbStream implements Closeable {
      */
     public int available() throws IOException {
         synchronized (this) {
-            if (mIsClosed) {
+            if (mIsClosed && !mClosedByPeer) {
                 throw new IOException("Stream closed.");
             }
             if (mReadBuffer.hasRemaining()) {
